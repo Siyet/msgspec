@@ -14,6 +14,8 @@
 #include "itoa.h"
 #include "ryu.h"
 #include "atof.h"
+#define FFC_IMPL
+#include "ffc.h"
 
 /* Python version checks */
 #define PY311_PLUS (PY_VERSION_HEX >= 0x030b0000)
@@ -12794,6 +12796,22 @@ end_parsing:
         return json_float_hook((char *)start, p - start, path, float_hook);
     }
     else {
+        /* The existing scanner caps explicit exponents. Keep its conversion
+         * when the header could see a different exponent in the raw token. */
+        if (exp_part > -10000 && exp_part < 10000) {
+            const char *token_end = (const char *)p;
+            double val;
+            ffc_result result = ffc_from_chars_double((const char *)start, token_end, &val);
+            if (result.ptr == token_end &&
+                (result.outcome == FFC_OUTCOME_OK || result.outcome == FFC_OUTCOME_OUT_OF_RANGE)) {
+                /* ffc.h also reports out of range for signed zero on underflow. */
+                if (Py_IS_INFINITY(val)) {
+                    return ms_error_with_path("Number out of range%U", path);
+                }
+                return ms_post_decode_float(val, type, path, strict, from_str);
+            }
+        }
+
         /* These bounds match the table in scripts/generate_atof_consts.py.
          * Below -342, even UINT64_MAX * 10**-343 < 2**-1075 (half the
          * smallest subnormal), so no nonzero result is lost from this path.
